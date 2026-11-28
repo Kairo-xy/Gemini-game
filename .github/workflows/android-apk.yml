@@ -109,7 +109,8 @@ jobs:
         with:
           tag_name: v1.0.0-android-${{ github.run_number }}
           name: GeminIsland Android build ${{ github.run_number }}
-          prerelease: true
+          prerelease: false
+          make_latest: true
           generate_release_notes: true
           files: |
             release/*.apk
