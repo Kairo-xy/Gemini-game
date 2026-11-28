@@ -1,0 +1,14 @@
+{
+  "name": "GeminIsland Survival",
+  "short_name": "GeminIsland",
+  "description": "100% offline 3D voxel open-world island survival game.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1d19",
+  "theme_color": "#0f1f19",
+  "icons": [
+    { "src": "./favicon-32.png", "sizes": "32x32", "type": "image/png" },
+    { "src": "./favicon.png", "sizes": "64x64", "type": "image/png" }
+  ]
+}

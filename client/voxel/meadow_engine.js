@@ -199,6 +199,12 @@ function buildFirstPersonSkyDome(uTimeUniform) {
     uniforms: {
       uTime: uTimeUniform,
       uSunDir: { value: new THREE.Vector3(64, 118, 76).normalize() },
+      uZenithColor: { value: new THREE.Color(0x60a2e4) },
+      uMidSkyColor: { value: new THREE.Color(0x86c0f0) },
+      uHorizonColor: { value: new THREE.Color(0xbce0f5) },
+      uSunGlowColor: { value: new THREE.Color(0xfff2ce) },
+      uStarIntensity: { value: 0.0 },
+      uCloudShade: { value: 0.0 },
     },
     side: THREE.BackSide,
     depthWrite: false,
@@ -214,6 +220,12 @@ function buildFirstPersonSkyDome(uTimeUniform) {
     fragmentShader: `
       uniform float uTime;
       uniform vec3 uSunDir;
+      uniform vec3 uZenithColor;
+      uniform vec3 uMidSkyColor;
+      uniform vec3 uHorizonColor;
+      uniform vec3 uSunGlowColor;
+      uniform float uStarIntensity;
+      uniform float uCloudShade;
       varying vec3 vLocalDir;
 
       vec3 srgb2lin(float r, float g, float b) {
@@ -239,27 +251,40 @@ function buildFirstPersonSkyDome(uTimeUniform) {
         vec3 dir = normalize(vLocalDir);
         float h = clamp(dir.y, 0.0, 1.0);
 
-        vec3 cHorizonMist = srgb2lin(188.0, 224.0, 245.0);
-        vec3 cLowHaze     = srgb2lin(216.0, 238.0, 251.0);
-        vec3 cPaleSky     = srgb2lin(192.0, 225.0, 246.0);
-        vec3 cMidSky      = srgb2lin(134.0, 192.0, 240.0);
-        vec3 cZenith      = srgb2lin(96.0, 162.0, 228.0);
+        vec3 cHorizon = uHorizonColor;
+        vec3 cLowHaze = mix(uHorizonColor, uMidSkyColor, 0.25);
+        vec3 cMidSky  = uMidSkyColor;
+        vec3 cZenith  = uZenithColor;
 
-        vec3 col = mix(cHorizonMist, cLowHaze, smoothstep(0.002, 0.065, h));
-        col = mix(col, cPaleSky, smoothstep(0.055, 0.21, h));
-        col = mix(col, cMidSky, smoothstep(0.19, 0.54, h));
-        col = mix(col, cZenith, smoothstep(0.50, 0.96, h));
+        vec3 col = mix(cHorizon, cLowHaze, smoothstep(0.002, 0.08, h));
+        col = mix(col, cMidSky, smoothstep(0.07, 0.42, h));
+        col = mix(col, cZenith, smoothstep(0.38, 0.94, h));
 
         float sunAmt = max(0.0, dot(dir, uSunDir));
-        col += srgb2lin(255.0, 242.0, 206.0) * (pow(sunAmt, 12.0) * 0.18 + pow(sunAmt, 220.0) * 0.72) * smoothstep(0.0, 0.08, h);
+        col += uSunGlowColor * (pow(sunAmt, 10.0) * 0.22 + pow(sunAmt, 180.0) * 0.85) * smoothstep(-0.02, 0.1, h);
 
-        if (h > 0.055) {
+        if (uStarIntensity > 0.02 && h > 0.08) {
+          vec2 starUv = dir.xz / (h + 0.35) * 46.0;
+          vec2 starCell = floor(starUv);
+          float starR = sHash(starCell);
+          if (starR > 0.968) {
+            vec2 fuv = fract(starUv) - 0.5;
+            float dist = length(fuv);
+            float twinkle = 0.65 + 0.35 * sin(uTime * 2.2 + starR * 40.0);
+            float starDot = smoothstep(0.22, 0.02, dist) * twinkle * uStarIntensity * smoothstep(0.08, 0.32, h);
+            col += vec3(0.92, 0.95, 1.0) * starDot * 1.1;
+          }
+        }
+
+        if (h > 0.045) {
           vec2 cuv = dir.xz / (h + 0.22) * 1.45 + vec2(uTime * 0.0055, uTime * 0.0028);
           float c1 = sNoise(cuv);
           float c2 = sNoise(cuv * 2.15 + vec2(7.3, -4.1));
-          float cloud = smoothstep(0.54, 0.82, c1 * 0.68 + c2 * 0.32);
-          float cloudFade = smoothstep(0.06, 0.24, h) * (1.0 - smoothstep(0.75, 0.99, h) * 0.35);
-          col = mix(col, srgb2lin(250.0, 252.0, 252.0), cloud * cloudFade * 0.46);
+          float cloudDensity = mix(0.54, 0.34, uCloudShade);
+          float cloud = smoothstep(cloudDensity, 0.82, c1 * 0.68 + c2 * 0.32);
+          float cloudFade = smoothstep(0.05, 0.22, h) * (1.0 - smoothstep(0.75, 0.99, h) * 0.35);
+          vec3 cloudCol = mix(uHorizonColor * 0.35 + vec3(0.62), vec3(0.18, 0.21, 0.26), uCloudShade * 0.82);
+          col = mix(col, cloudCol, cloud * cloudFade * mix(0.46, 0.78, uCloudShade));
         }
 
         gl_FragColor = vec4(col, 1.0);
@@ -1197,6 +1222,8 @@ function buildIslandOceanMaterial(uniforms) {
       uTime: uniforms.uTime,
       uFocusXZ: uniforms.uFocusXZ,
       uSunDir: { value: new THREE.Vector3(64, 118, 76).normalize() },
+      uDaylight: { value: 1.0 },
+      uHorizonColor: { value: new THREE.Color(0xbce0f5) },
     },
     toneMapped: true,
     vertexShader: `
@@ -1211,6 +1238,8 @@ function buildIslandOceanMaterial(uniforms) {
       uniform float uTime;
       uniform vec2 uFocusXZ;
       uniform vec3 uSunDir;
+      uniform float uDaylight;
+      uniform vec3 uHorizonColor;
       varying vec3 vWorldPos;
 
       vec3 srgb2lin(float r, float g, float b) {
@@ -1279,11 +1308,12 @@ function buildIslandOceanMaterial(uniforms) {
         float glint = smoothstep(0.86, 0.97, glintNoise * 0.7 + cellRand * 0.3) * (1.0 - shoreLip * 0.7);
         waterCol += srgb2lin(255.0, 246.0, 214.0) * (glint * 0.34);
 
+        waterCol *= (0.14 + 0.86 * clamp(uDaylight, 0.0, 1.0));
+
         // Seamless atmospheric blend into coastal horizon sky mist
         float distFocus = length(wp - uFocusXZ);
         float horizonMix = smoothstep(240.0, 680.0, distFocus);
-        vec3 seaHorizon = srgb2lin(188.0, 224.0, 245.0);
-        waterCol = mix(waterCol, seaHorizon, horizonMix);
+        waterCol = mix(waterCol, uHorizonColor, horizonMix);
 
         gl_FragColor = vec4(waterCol, 1.0);
         #include <tonemapping_fragment>
@@ -3115,8 +3145,24 @@ function deBunchVehicleRoutes(creationEntities) {
 
 export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
   const ogMode = Boolean(options.ogMode);
+  const survivalMode = Boolean(options.survivalMode);
   const scene = new THREE.Scene();
-  scene.background = makeMeadowSkyTexture();
+  scene.background = survivalMode ? new THREE.Color(0xbce0f5) : makeMeadowSkyTexture();
+
+  let survivalInputEnabled = !survivalMode;
+  let survivalColliderProvider = null;
+  let survivalTickCallback = null;
+  let survivalMoveState = { isCrouching: false, isSwimming: false, staminaExhausted: false };
+  let qualitySettings = {
+    quality: "medium",
+    resolutionScale: 1.0,
+    shadows: true,
+    targetFps: 60,
+    fov: 68,
+    lookSensitivity: 1.0,
+    invertY: false,
+  };
+  let lastRenderTimestamp = 0;
 
   const w0 = Math.max(320, window.innerWidth);
   const h0 = Math.max(240, window.innerHeight);
@@ -3172,6 +3218,77 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
   );
   const fpCamera = new THREE.PerspectiveCamera(aspect0 < 0.8 ? 72 : 62, aspect0, 0.14, 820);
   fpCamera.rotation.order = "YXZ";
+  scene.add(fpCamera);
+
+  // First-person held item / tool viewmodel + hand-held torch light
+  const fpToolGroup = new THREE.Group();
+  fpToolGroup.position.set(0.32, -0.27, -0.48);
+  fpToolGroup.visible = false;
+  fpCamera.add(fpToolGroup);
+  let currentHeldToolId = "__init__";
+  let toolSwingTimer = 0;
+
+  const torchLight = new THREE.PointLight(0xff9b46, 0, 22, 1.5);
+  scene.add(torchLight);
+
+  function buildHeldToolMesh(itemId) {
+    while (fpToolGroup.children.length) {
+      const ch = fpToolGroup.children.pop();
+      ch.traverse((o) => {
+        if (o.isMesh) {
+          o.geometry?.dispose?.();
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
+          else o.material?.dispose?.();
+        }
+      });
+    }
+    const v = new Vox(itemId ? itemId.length * 73 + 9 : 13);
+    if (!itemId) {
+      // Bare forearm/hand
+      v.box(-1, 0, -2, 1, 1, 2, "#e5b68a");
+    } else if (itemId === "stone_axe" || itemId === "iron_axe") {
+      v.box(0, -3, 0, 0, 4, 0, "oak");
+      v.box(-1, 3, -2, 1, 5, 0, itemId === "iron_axe" ? "steel" : "stone");
+    } else if (itemId === "stone_pickaxe" || itemId === "iron_pickaxe") {
+      v.box(0, -3, 0, 0, 4, 0, "oak");
+      v.box(-2, 4, 0, 2, 5, 0, itemId === "iron_pickaxe" ? "steel" : "stone");
+      v.put(-3, 3, 0, itemId === "iron_pickaxe" ? "steel" : "stone");
+      v.put(3, 3, 0, itemId === "iron_pickaxe" ? "steel" : "stone");
+    } else if (itemId === "spear" || itemId === "iron_spear") {
+      v.box(0, -4, 0, 0, 5, 0, "oak");
+      v.box(0, 5, 0, 0, 7, 0, itemId === "iron_spear" ? "steel" : "stone");
+    } else if (itemId === "basic_knife" || itemId === "knife") {
+      v.box(0, -2, 0, 0, 0, 0, "woodDark");
+      v.box(0, 1, -1, 0, 3, 0, "stone");
+    } else if (itemId === "torch") {
+      v.box(0, -3, 0, 0, 3, 0, "woodDark");
+      v.box(-1, 4, -1, 1, 5, 1, "lava", 1.35);
+      v.put(0, 6, 0, "#ffe46b", 1.5);
+    } else if (itemId === "bow") {
+      v.box(0, -4, 0, 0, -2, 1, "oak");
+      v.box(0, -1, 1, 0, 2, 1, "woodLight");
+      v.box(0, 3, 0, 0, 4, 1, "oak");
+    } else if (itemId === "fishing_rod") {
+      v.box(0, -3, 0, 0, 6, -1, "oak");
+      v.box(0, 6, -2, 0, 6, -4, "woodLight");
+    } else {
+      // Generic carried item pouch/ration/flask
+      v.box(-1, 0, -1, 1, 2, 1, itemId === "water_container" ? "teal" : itemId === "coconut" ? "woodDark" : "cream");
+    }
+    const mesh = buildVoxelMesh(v, { scale: 0.045, castShadow: false });
+    fpToolGroup.add(mesh);
+  }
+
+  function setHeldToolVisual(itemIdOrNull) {
+    const key = itemIdOrNull || "__empty__";
+    if (key === currentHeldToolId) return;
+    currentHeldToolId = key;
+    buildHeldToolMesh(itemIdOrNull || null);
+  }
+
+  function triggerToolSwingAnimation() {
+    toolSwingTimer = 0.28;
+  }
 
   const composer = isSoftwareGpu || isLowTierGpu ? null : new EffectComposer(renderer);
   let usePostProcessing = Boolean(composer);
@@ -3226,6 +3343,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
 
   // Sunlit Golden-Hour Directional Key Light with Camera-Tracking Texel-Snapped Shadows
   const SUN_OFFSET = new THREE.Vector3(64, 118, 76);
+  const dynamicSunOffset = SUN_OFFSET.clone();
   const SHADOW_HALF = 86;
   const SHADOW_RES = isSoftwareGpu ? 1024 : isLowTierGpu ? 2048 : 4096;
   const sun = new THREE.DirectionalLight(0xfff3db, 2.25);
@@ -3279,9 +3397,11 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
   const citySignboard = createContributorSignboard(maxAniso);
   citySignboard.group.updateMatrixWorld(true);
   citySignboard.group.matrixAutoUpdate = false;
+  citySignboard.group.visible = !survivalMode;
   scene.add(citySignboard.group);
 
   const floatingSkyBanner = createFloatingSkyBanner();
+  floatingSkyBanner.group.visible = !survivalMode;
   scene.add(floatingSkyBanner.group);
 
   // Scattered scenic perimeter Meadow Groves + Coastal Shoreline Boulders (batched into 1 static mesh)
@@ -3481,6 +3601,10 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
   function getBaseFpFov() {
     const w = canvas.clientWidth || window.innerWidth || 1280;
     const h = Math.max(1, canvas.clientHeight || window.innerHeight || 800);
+    if (survivalMode) {
+      const base = Math.max(54, Math.min(92, Number(qualitySettings.fov) || 68));
+      return w / h < 0.8 ? Math.min(92, base + 6) : base;
+    }
     return w / h < 0.8 ? 72 : 62;
   }
 
@@ -3503,7 +3627,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
   const prefersReducedMotion = Boolean(
     window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
   );
-  const runIntroOnBoot = !ogMode && !prefersReducedMotion;
+  const runIntroOnBoot = !ogMode && !survivalMode && !prefersReducedMotion;
   const initialHomeZoom = getHomeZoom();
 
   const sessionSpawnAng = Math.random() * Math.PI * 2;
@@ -3859,7 +3983,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
       const candidates = [];
       const sdx = CITY_SIGN_POS[0] - fp.x;
       const sdz = CITY_SIGN_POS[1] - fp.z;
-      if (sdx * sdx + sdz * sdz <= 78 * 78) {
+      if (!survivalMode && sdx * sdx + sdz * sdz <= 78 * 78) {
         candidates.push(citySignboard.group);
       }
       const camFwdX = -Math.sin(fp.yaw);
@@ -3904,7 +4028,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
     const g = screenToGround(clientX, clientY);
     if (!g) return null;
 
-    if (Math.hypot(g[0] - CITY_SIGN_POS[0], g[1] - CITY_SIGN_POS[1]) < 3.4) {
+    if (!survivalMode && Math.hypot(g[0] - CITY_SIGN_POS[0], g[1] - CITY_SIGN_POS[1]) < 3.4) {
       return getCitySignHoverItem();
     }
 
@@ -4635,13 +4759,14 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
 
   let dragMode = "pan";
   const pressedKeys = new Set();
-  const fpJoystick = { right: 0, fwd: 0 };
+  const fpJoystick = { right: 0, fwd: 0, sprint: false };
   let fpTouchLook = null;
   let suppressPointerUnlockExit = false;
   let lastUnlockedFpMouse = null;
 
   function requestWalkPointerLock() {
     if (!fp.active || ogMode) return;
+    if (survivalMode && !survivalInputEnabled) return;
     if (typeof document !== "undefined" && document.querySelector("dialog[open]")) return;
     if (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)")?.matches) return;
     if (document.pointerLockElement === canvas) return;
@@ -4685,7 +4810,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
     }
   }
 
-  function setJoystickInput(right, fwd) {
+  function setJoystickInput(right, fwd, sprint = false) {
     const rx = Number.isFinite(right) ? right : 0;
     const fy = Number.isFinite(fwd) ? fwd : 0;
     const mag = Math.hypot(rx, fy);
@@ -4696,6 +4821,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
       fpJoystick.right = rx;
       fpJoystick.fwd = fy;
     }
+    fpJoystick.sprint = Boolean(sprint);
   }
 
   function idleCursor() {
@@ -4863,8 +4989,8 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
   }
 
   function isWalkPointClear(x, z, extraMargin = 0) {
-    if (getIslandInlandMargin(x, z) < -5.0 + extraMargin) return false;
-    if (Math.hypot(x - CITY_SIGN_POS[0], z - CITY_SIGN_POS[1]) < 1.85 + extraMargin) return false;
+    if (getIslandInlandMargin(x, z) < (survivalMode ? -7.2 : -5.0) + extraMargin) return false;
+    if (!survivalMode && Math.hypot(x - CITY_SIGN_POS[0], z - CITY_SIGN_POS[1]) < 1.85 + extraMargin) return false;
     for (const pr of currentWorld?.props || []) {
       if (pr.kind === "pond") {
         if (Math.hypot(x - pr.x, z - pr.z) < (pr.radius || 6.6) + 0.25 + extraMargin) return false;
@@ -4917,7 +5043,9 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
     };
 
     for (let pass = 0; pass < 2; pass++) {
-      pushOut(CITY_SIGN_POS[0], CITY_SIGN_POS[1], 1.85);
+      if (!survivalMode) {
+        pushOut(CITY_SIGN_POS[0], CITY_SIGN_POS[1], 1.85);
+      }
       for (const pr of currentWorld?.props || []) {
         if (pr.kind === "pond") {
           pushOut(pr.x, pr.z, (pr.radius || 6.6) + 0.25);
@@ -4984,7 +5112,14 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
           pushOut(sc.x, sc.z, sc.isCoastalRock ? 0.85 : 0.52);
         }
       }
-      [x, z] = clampPointToIsland(x, z, -5.0);
+      if (survivalColliderProvider) {
+        const res = survivalColliderProvider(x, z);
+        if (Array.isArray(res) && res.length >= 2) {
+          x = res[0];
+          z = res[1];
+        }
+      }
+      [x, z] = clampPointToIsland(x, z, survivalMode ? -7.2 : -5.0);
     }
     return [x, z];
   }
@@ -5854,6 +5989,18 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
       suppressPointerUnlockExit = false;
       return;
     }
+    if (survivalMode) {
+      if (
+        fp.active &&
+        survivalInputEnabled &&
+        !document.querySelector("dialog[open]") &&
+        document.visibilityState === "visible" &&
+        document.hasFocus()
+      ) {
+        callbacks.onPointerUnlock?.();
+      }
+      return;
+    }
     if (
       fp.active &&
       !document.querySelector("dialog[open]") &&
@@ -5874,10 +6021,13 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
 
   document.addEventListener("mousemove", (e) => {
     if (!fp.active || document.pointerLockElement !== canvas) return;
-    fp.goalYaw -= (e.movementX || 0) * 0.0026;
+    if (survivalMode && !survivalInputEnabled) return;
+    const sens = qualitySettings.lookSensitivity || 1.0;
+    const invY = qualitySettings.invertY ? -1 : 1;
+    fp.goalYaw -= (e.movementX || 0) * 0.0026 * sens;
     fp.goalPitch = Math.max(
       FP_MIN_PITCH,
-      Math.min(FP_MAX_PITCH, fp.goalPitch - (e.movementY || 0) * 0.0024),
+      Math.min(FP_MAX_PITCH, fp.goalPitch - (e.movementY || 0) * 0.0024 * sens * invY),
     );
   });
 
@@ -5909,6 +6059,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
     }
 
     if (fp.active) {
+      if (survivalMode && !survivalInputEnabled) return;
       if (e.pointerType === "touch") {
         if (!fpTouchLook) {
           fpTouchLook = {
@@ -5967,6 +6118,9 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
 
   canvas.addEventListener("pointermove", (e) => {
     if (fp.active) {
+      if (survivalMode && !survivalInputEnabled) return;
+      const sens = qualitySettings.lookSensitivity || 1.0;
+      const invY = qualitySettings.invertY ? -1 : 1;
       if (fpTouchLook && fpTouchLook.id === e.pointerId) {
         const dx = e.clientX - fpTouchLook.lastX;
         const dy = e.clientY - fpTouchLook.lastY;
@@ -5976,10 +6130,10 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
           fpTouchLook.moved = true;
         }
         if (fpTouchLook.moved) {
-          fp.goalYaw -= dx * 0.0092;
+          fp.goalYaw -= dx * 0.0092 * sens;
           fp.goalPitch = Math.max(
             FP_MIN_PITCH,
-            Math.min(FP_MAX_PITCH, fp.goalPitch - dy * 0.0072),
+            Math.min(FP_MAX_PITCH, fp.goalPitch - dy * 0.0072 * sens * invY),
           );
         }
         return;
@@ -6008,10 +6162,10 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
               }
             }
             callbacks.onHoverCreation?.(null, e.clientX, e.clientY, null);
-            fp.goalYaw -= dx * 0.0034;
+            fp.goalYaw -= dx * 0.0034 * sens;
             fp.goalPitch = Math.max(
               FP_MIN_PITCH,
-              Math.min(FP_MAX_PITCH, fp.goalPitch - dy * 0.0028),
+              Math.min(FP_MAX_PITCH, fp.goalPitch - dy * 0.0028 * sens * invY),
             );
           }
         }
@@ -6175,18 +6329,22 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
       if (fpTouchLook && fpTouchLook.id === e.pointerId) {
         const wasTap = !fpTouchLook.moved && e.type === "pointerup";
         fpTouchLook = null;
-        if (wasTap) handleFirstPersonTap(e.clientX, e.clientY);
+        if (wasTap && (!survivalMode || survivalInputEnabled)) {
+          if (survivalMode) callbacks.onSurvivalPrimaryAction?.(e.clientX, e.clientY);
+          else handleFirstPersonTap(e.clientX, e.clientY);
+        }
         return;
       }
       if (pointerGesture && pointerGesture.id === e.pointerId) {
         const wasClickFp = !pointerGesture.moved && pointerGesture.button === 0 && e.type === "pointerup";
         pointerGesture = null;
         canvas.style.cursor = idleCursor();
-        if (wasClickFp) {
+        if (wasClickFp && (!survivalMode || survivalInputEnabled)) {
           const locked = document.pointerLockElement === canvas;
           const tapX = locked ? (canvas.clientWidth || window.innerWidth) * 0.5 : e.clientX;
           const tapY = locked ? (canvas.clientHeight || window.innerHeight) * 0.5 : e.clientY;
-          handleFirstPersonTap(tapX, tapY);
+          if (survivalMode) callbacks.onSurvivalPrimaryAction?.(tapX, tapY);
+          else handleFirstPersonTap(tapX, tapY);
         }
       }
       return;
@@ -6324,10 +6482,11 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
 
   window.addEventListener("keydown", (e) => {
     if (isKeyboardBlockedByUi(e)) return;
+    if (survivalMode && !survivalInputEnabled) return;
 
     const lowerKey = e.key ? String(e.key).toLowerCase() : "";
 
-    if (!e.repeat && (e.code === "KeyE" || lowerKey === "e")) {
+    if (!survivalMode && !e.repeat && (e.code === "KeyE" || lowerKey === "e")) {
       if (triggerActiveInteraction()) {
         e.preventDefault();
       }
@@ -6335,6 +6494,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
     }
 
     if (
+      !survivalMode &&
       !e.repeat &&
       ((fp.active && (e.code === "KeyQ" || lowerKey === "q")) ||
         e.code === "KeyG" ||
@@ -6369,7 +6529,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
           refreshInteractionTarget();
           return;
         }
-        if (fp.jumpY <= 0.002) {
+        if (fp.jumpY <= 0.002 && !survivalMoveState.isSwimming) {
           fp.jumpVy = 5.2;
         }
       }
@@ -6511,13 +6671,19 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
   window.addEventListener("resize", handleResize);
 
   const lightUp = new THREE.Vector3(0, 1, 0);
-  const lightDir = SUN_OFFSET.clone().normalize();
+  const lightDir = dynamicSunOffset.clone().normalize();
   const lightRight = new THREE.Vector3().crossVectors(lightUp, lightDir).normalize();
   const lightOrthoUp = new THREE.Vector3().crossVectors(lightDir, lightRight).normalize();
   const tmpSunFocus = new THREE.Vector3();
   const tmpSunSnapped = new THREE.Vector3();
 
   function updateTexelSnappedSun(tx, tz) {
+    lightDir.copy(dynamicSunOffset).normalize();
+    lightRight.crossVectors(lightUp, lightDir);
+    if (lightRight.lengthSq() < 1e-5) lightRight.set(1, 0, 0);
+    else lightRight.normalize();
+    lightOrthoUp.crossVectors(lightDir, lightRight).normalize();
+
     const texelSize = (SHADOW_HALF * 2) / SHADOW_RES;
     tmpSunFocus.set(tx, 0, tz);
     const projR = Math.round(tmpSunFocus.dot(lightRight) / texelSize) * texelSize;
@@ -6531,7 +6697,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
       .addScaledVector(lightDir, projD);
 
     sun.target.position.copy(tmpSunSnapped);
-    sun.position.copy(tmpSunSnapped).add(SUN_OFFSET);
+    sun.position.copy(tmpSunSnapped).add(dynamicSunOffset);
     sun.target.updateMatrixWorld();
   }
 
@@ -6556,6 +6722,10 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
       lastNow = now;
       return;
     }
+    if (qualitySettings.targetFps === 30 && now - lastRenderTimestamp < 29) {
+      return;
+    }
+    lastRenderTimestamp = now;
 
     const rawDeltaMs = now - lastNow;
     const dt = Math.min(0.05, Math.max(0.001, rawDeltaMs / 1000));
@@ -6588,9 +6758,11 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
     }
 
     grassUniforms.uTime.value = t;
-    citySignboard.stepCount(dt, !introSweep.active || introSweep.elapsed >= 0.24);
-    if (!ogMode && !prefersReducedMotion) {
-      floatingSkyBanner.step(t);
+    if (!survivalMode) {
+      citySignboard.stepCount(dt, !introSweep.active || introSweep.elapsed >= 0.24);
+      if (!ogMode && !prefersReducedMotion) {
+        floatingSkyBanner.step(t);
+      }
     }
 
     // 1. Step all world entities (vehicles, contraptions, landmarks) & villagers FIRST
@@ -6658,14 +6830,14 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
     let inFwd = 0;
     let inRight = 0;
     let sprint = false;
-    if (fp.active) {
+    if (fp.active && (!survivalMode || survivalInputEnabled)) {
       inFwd = fpJoystick.fwd;
       inRight = fpJoystick.right;
       if (isKeyDown("KeyW", "w", "ArrowUp", "arrowup")) inFwd += 1;
       if (isKeyDown("KeyS", "s", "ArrowDown", "arrowdown")) inFwd -= 1;
       if (isKeyDown("KeyD", "d")) inRight += 1;
       if (isKeyDown("KeyA", "a")) inRight -= 1;
-      sprint = isKeyDown("ShiftLeft", "ShiftRight", "shift");
+      sprint = fpJoystick.sprint || isKeyDown("ShiftLeft", "ShiftRight", "shift");
 
       if (interiorSystem.isSitting()) {
         const wake = interiorSystem.handleMovementWake(
@@ -6951,8 +7123,10 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
         fpCamera.rotation.set(fp.pitch, fp.yaw, 0);
         fpCamera.updateMatrixWorld();
 
-        sun.intensity = 2.25;
-        hemi.intensity = 1.12;
+        if (!survivalMode) {
+          sun.intensity = 2.25;
+          hemi.intensity = 1.12;
+        }
         skyDome.visible = true;
         skyDome.position.set(fp.x, 0, fp.z);
         oceanMesh.position.set(fp.x, -0.56, fp.z);
@@ -6985,7 +7159,20 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
         fp.yaw += (fp.goalYaw - fp.yaw) * lookDamp;
         fp.pitch += (fp.goalPitch - fp.pitch) * lookDamp;
 
-        const maxSpeed = sprint ? 9.6 : 5.8;
+        const allowSprint = survivalMode
+          ? sprint && !survivalMoveState.staminaExhausted && !survivalMoveState.isCrouching && !survivalMoveState.isSwimming
+          : sprint;
+        const maxSpeed = survivalMode
+          ? survivalMoveState.isSwimming
+            ? 3.5
+            : survivalMoveState.isCrouching
+              ? 3.1
+              : allowSprint
+                ? 9.4
+                : 5.7
+          : sprint
+            ? 9.6
+            : 5.8;
         const fwdX = -Math.sin(fp.yaw);
         const fwdZ = -Math.cos(fp.yaw);
         const rightX = Math.cos(fp.yaw);
@@ -7029,7 +7216,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
 
         const horizSpeed = Math.hypot(fp.x - prevX, fp.z - prevZ) / Math.max(0.001, dt);
         fp.horizSpeed = horizSpeed;
-        fp.sprinting = sprint && horizSpeed > 6.4;
+        fp.sprinting = allowSprint && horizSpeed > 6.2;
 
         const bobBlend = prefersReducedMotion || fp.jumpY > 0.02 ? 0 : Math.min(1, horizSpeed / 4.8);
         if (bobBlend > 0.02) {
@@ -7044,15 +7231,42 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
         } else {
           fp.walkSurfaceY += (targetSurfaceY - fp.walkSurfaceY) * (1 - Math.exp(-dt * 22));
         }
-        const groundY = fp.walkSurfaceY;
-        fp.feetY = groundY + fp.jumpY;
-        fp.y = groundY + FP_EYE_HEIGHT + settleLift + fp.jumpY + bobY;
+        const rawGroundY = fp.walkSurfaceY;
+        const groundY = survivalMode && rawGroundY < -0.78 ? -0.78 + Math.sin(t * 2.4) * 0.04 : rawGroundY;
+        const targetEye = survivalMode && survivalMoveState.isCrouching ? 1.12 : FP_EYE_HEIGHT;
+        fp.eyeHeight = Number.isFinite(fp.eyeHeight)
+          ? fp.eyeHeight + (targetEye - fp.eyeHeight) * (1 - Math.exp(-dt * 12))
+          : targetEye;
+        fp.feetY = rawGroundY + fp.jumpY;
+        fp.y = groundY + fp.eyeHeight + settleLift + fp.jumpY + bobY;
         fpCamera.position.set(fp.x + rightX * swayX, fp.y, fp.z + rightZ * swayX);
         fpCamera.rotation.set(fp.pitch, fp.yaw, 0);
         fpCamera.updateMatrixWorld();
 
-        sun.intensity = 2.25;
-        hemi.intensity = 1.12;
+        if (survivalMode) {
+          fpToolGroup.visible = survivalInputEnabled;
+          if (toolSwingTimer > 0) {
+            toolSwingTimer = Math.max(0, toolSwingTimer - dt);
+          }
+          const swingP = toolSwingTimer > 0 ? Math.sin((1 - toolSwingTimer / 0.28) * Math.PI) : 0;
+          fpToolGroup.position.set(
+            0.31 + swayX * 0.6,
+            -0.27 + bobY * 0.65 - swingP * 0.1,
+            -0.48 - swingP * 0.14,
+          );
+          fpToolGroup.rotation.set(
+            -0.18 - swingP * 1.15,
+            -0.25 + swingP * 0.25,
+            0.12 + swingP * 0.28,
+          );
+        } else {
+          fpToolGroup.visible = false;
+        }
+
+        if (!survivalMode) {
+          sun.intensity = 2.25;
+          hemi.intensity = 1.12;
+        }
         skyDome.visible = true;
         skyDome.position.set(fp.x, 0, fp.z);
         oceanMesh.position.set(fp.x, -0.56, fp.z);
@@ -7087,8 +7301,11 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
         });
       }
     } else {
-      sun.intensity = 2.25;
-      hemi.intensity = 1.12;
+      fpToolGroup.visible = false;
+      if (!survivalMode) {
+        sun.intensity = 2.25;
+        hemi.intensity = 1.12;
+      }
       let handledByFpSwoop = false;
       let swoopHideHead = false;
       if (introSweep.active) {
@@ -7439,6 +7656,10 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
       }
     }
 
+    if (survivalTickCallback) {
+      survivalTickCallback(dt, t);
+    }
+
     if (usePostProcessing && composer) composer.render();
     else renderer.render(scene, fp.active || introSweep.usingFpCam ? fpCamera : camera);
 
@@ -7471,6 +7692,118 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
 
   requestAnimationFrame(animate);
 
+  const tmpForwardRayVec = new THREE.Vector3();
+  function getEnvironmentHandles() {
+    return {
+      scene,
+      sun,
+      hemi,
+      rim,
+      skyDome,
+      oceanMesh,
+      grassUniforms,
+      setSunDirection(dirVec) {
+        if (!dirVec) return;
+        dynamicSunOffset.copy(dirVec).normalize().multiplyScalar(146);
+        oceanMesh.material?.uniforms?.uSunDir?.value?.copy(dirVec).normalize();
+      },
+      setDaylightFactor(factor) {
+        if (oceanMesh.material?.uniforms?.uDaylight) {
+          oceanMesh.material.uniforms.uDaylight.value = factor;
+        }
+        if (oceanMesh.material?.uniforms?.uHorizonColor && skyDome.material?.uniforms?.uHorizonColor) {
+          oceanMesh.material.uniforms.uHorizonColor.value.copy(
+            skyDome.material.uniforms.uHorizonColor.value,
+          );
+        }
+      },
+    };
+  }
+
+  function setPlayerPose({ x, z, yaw, pitch } = {}) {
+    if (typeof x === "number" && typeof z === "number") {
+      const [rx, rz] = resolveWalkPosition(x, z, 0);
+      fp.x = rx;
+      fp.z = rz;
+      const gY = getWalkSurfaceHeight(rx, rz, 0);
+      fp.walkSurfaceY = gY;
+      fp.feetY = gY;
+      fp.y = gY + FP_EYE_HEIGHT;
+      fp.vx = 0;
+      fp.vz = 0;
+      fp.jumpY = 0;
+      fp.jumpVy = 0;
+      fp.settleT = 1;
+    }
+    if (typeof yaw === "number") fp.yaw = fp.goalYaw = yaw;
+    if (typeof pitch === "number") fp.pitch = fp.goalPitch = pitch;
+    if (fp.active) {
+      fpCamera.position.set(fp.x, fp.y, fp.z);
+      fpCamera.rotation.set(fp.pitch, fp.yaw, 0);
+      fpCamera.updateMatrixWorld();
+    }
+  }
+
+  function getForwardRay() {
+    fpCamera.getWorldDirection(tmpForwardRayVec);
+    return {
+      origin: fpCamera.position.clone(),
+      direction: tmpForwardRayVec.clone(),
+    };
+  }
+
+  function setFirstPersonInputEnabled(enabled) {
+    survivalInputEnabled = Boolean(enabled);
+    if (!survivalInputEnabled) {
+      pressedKeys.clear();
+      fpJoystick.right = 0;
+      fpJoystick.fwd = 0;
+      fpJoystick.sprint = false;
+      fpTouchLook = null;
+      lastUnlockedFpMouse = null;
+    }
+  }
+
+  function setSurvivalMovementState(next = {}) {
+    survivalMoveState = {
+      isCrouching: Boolean(next.isCrouching),
+      isSwimming: Boolean(next.isSwimming),
+      staminaExhausted: Boolean(next.staminaExhausted),
+    };
+  }
+
+  function setTorchLightActive(active, x = fp.x, y = fp.y, z = fp.z, t = 0) {
+    if (!active) {
+      torchLight.intensity = 0;
+      return;
+    }
+    const flicker = 1.65 + Math.sin(t * 14.0) * 0.18 + Math.cos(t * 23.0) * 0.1;
+    torchLight.intensity = flicker;
+    const fwdX = -Math.sin(fp.yaw);
+    const fwdZ = -Math.cos(fp.yaw);
+    torchLight.position.set(x + fwdX * 0.55, y + 0.1, z + fwdZ * 0.55);
+  }
+
+  function setQualitySettings(next = {}) {
+    qualitySettings = { ...qualitySettings, ...next };
+    const q = qualitySettings.quality || "medium";
+    const scale = Math.max(0.6, Math.min(1.0, Number(qualitySettings.resolutionScale) || 1.0));
+    const baseCap = q === "low" ? 1.0 : q === "high" ? 2.0 : 1.5;
+    activeMaxDpr = (isSoftwareGpu ? 1.0 : baseCap) * scale;
+    usePostProcessing = Boolean(composer) && q === "high";
+    renderer.shadowMap.enabled = Boolean(qualitySettings.shadows) && q !== "low";
+    sun.castShadow = renderer.shadowMap.enabled;
+    handleResize();
+  }
+
+  function triggerJump() {
+    if (fp.active && survivalInputEnabled && fp.jumpY <= 0.002 && !survivalMoveState.isSwimming) {
+      fp.jumpVy = 5.2;
+      return true;
+    }
+    return false;
+  }
+
   return {
     applyWorldSnapshot,
     applyLiveFeeds,
@@ -7487,6 +7820,7 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
     exitFirstPerson: () => setDragMode("pan"),
     isFirstPerson: () => fp.active,
     releaseWalkPointerLock,
+    requestWalkPointerLock,
     setLocalAppearance,
     getLocalAppearance,
     triggerLocalWave,
@@ -7507,6 +7841,37 @@ export function createMeadowWorldEngine(canvas, callbacks = {}, options = {}) {
     boardVehicleById,
     hopOffCurrentVehicle,
     getRidingState: () => interiorSystem.getRidingState(),
+    // Survival mode extensions
+    getEnvironmentHandles,
+    getInlandMarginAt: getIslandInlandMargin,
+    getGroundHeightAt: getIslandGroundHeight,
+    setSurvivalColliderProvider: (fn) => {
+      survivalColliderProvider = typeof fn === "function" ? fn : null;
+    },
+    setSurvivalTickCallback: (fn) => {
+      survivalTickCallback = typeof fn === "function" ? fn : null;
+    },
+    getPlayerPose: () => ({
+      x: fp.x,
+      y: fp.y,
+      z: fp.z,
+      feetY: fp.feetY,
+      yaw: fp.yaw,
+      pitch: fp.pitch,
+      horizSpeed: fp.horizSpeed,
+      sprinting: fp.sprinting,
+      jumping: fp.jumpY > 0.05,
+      jumpY: fp.jumpY,
+    }),
+    setPlayerPose,
+    getForwardRay,
+    setFirstPersonInputEnabled,
+    setSurvivalMovementState,
+    setHeldToolVisual,
+    triggerToolSwingAnimation,
+    setTorchLightActive,
+    setQualitySettings,
+    triggerJump,
     getCameraTarget: () =>
       fp.active ? { x: fp.x, z: fp.z, zoom: 1 } : { x: cam.tx, z: cam.tz, zoom: cam.zoom },
     getCameraState: () => ({
