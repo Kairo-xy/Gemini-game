@@ -51,7 +51,7 @@ jobs:
       - name: Build relative-path web bundle for Android
         run: bunx vite build --base=./ --outDir android-web-dist
 
-      - name: Configure Capacitor wrapper
+      - name: Configure and sync existing Capacitor Android project
         shell: bash
         env:
           ANDROID_WEB_URL: ${{ vars.GEMINISLAND_SERVER_URL }}
@@ -59,8 +59,8 @@ jobs:
           node <<'NODE'
           const fs = require('fs');
           const config = {
-            appId: 'com.kairoxy.geminisland',
-            appName: 'GeminIsland',
+            appId: 'com.geminisland.survival',
+            appName: 'GeminIsland Survival',
             webDir: 'android-web-dist',
             bundledWebRuntime: false,
             android: {
@@ -78,25 +78,20 @@ jobs:
           fs.writeFileSync('capacitor.config.json', JSON.stringify(config, null, 2) + '\n');
           NODE
 
-          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-
-          # Reuse the committed Android project if it already exists.
-          # Only add the platform for repositories that do not have it yet.
-          if [ -d android ]; then
-            echo "Existing Android project detected; syncing Capacitor instead of re-adding."
-          else
-            npx cap add android
-          fi
-
+          # Use the Capacitor 8 packages pinned by package.json / bun.lock.
+          # Do not replace them with a different major version during CI.
+          test -d android
           npx cap sync android
 
       - name: Build debug APK
         run: |
+          chmod +x android/gradlew
           cd android
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon --stacktrace assembleDebug
 
-      - name: Rename APK
+      - name: Verify APK output
         run: |
+          test -s android/app/build/outputs/apk/debug/app-debug.apk
           mkdir -p release
           cp android/app/build/outputs/apk/debug/app-debug.apk "release/GeminIsland-${GITHUB_SHA::7}.apk"
           sha256sum release/*.apk > release/SHA256SUMS.txt
