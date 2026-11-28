@@ -1,0 +1,134 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Optional release tag (e.g. v1.0.1) to publish a GitHub Release"
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark GitHub Release as prerelease"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "latest"
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript check (lint)
+        run: bun run lint
+
+      - name: Production Vite build
+        run: bun run build
+
+      - name: Production server smoke test
+        run: bun run smoke
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+            SHOULD_RELEASE="true"
+          elif [[ -n "${{ inputs.tag_name }}" ]]; then
+            VERSION="${{ inputs.tag_name }}"
+            SHOULD_RELEASE="true"
+          else
+            PKG_VER="$(node -p "require('./package.json').version")"
+            SHORT_SHA="${GITHUB_SHA::7}"
+            VERSION="v${PKG_VER}-${SHORT_SHA}"
+            SHOULD_RELEASE="false"
+          fi
+          SAFE_VERSION="${VERSION//\//-}"
+          echo "version=${SAFE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Package release archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE_DIR="release/stage/geminisland-${{ steps.meta.outputs.version }}"
+          rm -rf release
+          mkdir -p "$STAGE_DIR"
+
+          cp -R dist public src scripts server.ts package.json bun.lock tsconfig.json vite.config.ts .env.example metadata.json "$STAGE_DIR/"
+          if [[ -f README.md ]]; then
+            cp README.md "$STAGE_DIR/"
+          fi
+
+          tar -czf "release/geminisland-${{ steps.meta.outputs.version }}.tar.gz" -C release/stage "geminisland-${{ steps.meta.outputs.version }}"
+          (
+            cd release/stage
+            zip -rq "../geminisland-${{ steps.meta.outputs.version }}.zip" "geminisland-${{ steps.meta.outputs.version }}"
+          )
+          rm -rf release/stage
+
+          (
+            cd release
+            sha256sum "geminisland-${{ steps.meta.outputs.version }}.tar.gz" "geminisland-${{ steps.meta.outputs.version }}.zip" > SHA256SUMS.txt
+          )
+          ls -lh release
+
+      - name: Upload release build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: geminisland-${{ steps.meta.outputs.version }}
+          path: |
+            release/*.tar.gz
+            release/*.zip
+            release/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: GeminIsland ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ inputs.prerelease || contains(steps.meta.outputs.tag, '-') }}
+          generate_release_notes: true
+          files: |
+            release/*.tar.gz
+            release/*.zip
+            release/SHA256SUMS.txt

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+release/
+coverage/
+.env
+.env.*
+!.env.example
+.dev.vars
+*.zip
+*.tar.gz
+*.log
+*.tsbuildinfo
+.DS_Store
+.aistudio-preflight-*/
+data/
