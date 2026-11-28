@@ -45,6 +45,13 @@ Shared sunlit 3D voxel island where anyone can sculpt interactive creations and 
 - **CI (`.github/workflows/ci.yml`)**: Runs on pushes and pull requests to `main`/`master` (`bun install --frozen-lockfile`, `lint`, `build`, `smoke`).
 - **Build & Release (`.github/workflows/release.yml`)**: Runs on version tags (`v*`) or manual `workflow_dispatch`. Verifies lint, production build, and smoke tests, packages `.tar.gz` / `.zip` bundles with `SHA256SUMS.txt`, uploads workflow artifacts, and publishes a GitHub Release when triggered with a tag.
 
+### Android APK builds
+
+- **Android APK Build & Release**: Every push to `main` (and manual runs) builds a debug APK, uploads it as a workflow artifact, and publishes a prerelease on the GitHub Releases page.
+- The Android package is a Capacitor WebView wrapper around the built web client. The bundled-only APK has no server backend, so Gemini API, shared multiplayer, and server-backed features require a deployed GeminIsland server.
+- To make the APK use a deployed server/web app, set the repository variable `GEMINISLAND_SERVER_URL` to its HTTPS URL (Settings → Secrets and variables → Actions → Variables). The workflow then configures the wrapper to load that URL.
+- Download APKs from the latest Android prerelease: https://github.com/Kairo-xy/Gemini-game/releases
+
 ### Creating a Release
 
 ```bash
