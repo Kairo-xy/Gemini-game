@@ -62,7 +62,12 @@ jobs:
             appId: 'com.kairoxy.geminisland',
             appName: 'GeminIsland',
             webDir: 'android-web-dist',
-            bundledWebRuntime: false
+            bundledWebRuntime: false,
+            android: {
+              allowMixedContent: false,
+              backgroundColor: '#0f1713',
+              webContentsDebuggingEnabled: false
+            }
           };
           if (process.env.ANDROID_WEB_URL && process.env.ANDROID_WEB_URL.trim()) {
             config.server = {
@@ -70,10 +75,19 @@ jobs:
               cleartext: false
             };
           }
-          fs.writeFileSync('capacitor.config.json', JSON.stringify(config, null, 2) + '\n');
+          fs.writeFileSync('capacitor.config.json', JSON.stringify(config, null, 2) + '\\n');
           NODE
+
           npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-          npx cap add android
+
+          # Reuse the committed Android project if it already exists.
+          # Only add the platform for repositories that do not have it yet.
+          if [ -d android ]; then
+            echo "Existing Android project detected; syncing Capacitor instead of re-adding."
+          else
+            npx cap add android
+          fi
+
           npx cap sync android
 
       - name: Build debug APK
