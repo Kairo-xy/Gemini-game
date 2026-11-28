@@ -75,7 +75,7 @@ jobs:
               cleartext: false
             };
           }
-          fs.writeFileSync('capacitor.config.json', JSON.stringify(config, null, 2) + '\\n');
+          fs.writeFileSync('capacitor.config.json', JSON.stringify(config, null, 2) + '\n');
           NODE
 
           npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
